@@ -709,6 +709,12 @@ const ReforgedShield = () => {
         extraFeatures={[{ label: 'System-Wide Adult Content Blocker', desc: 'Stop temptation at the source — across every app.' }]}
       />
 
+      <AccessibilityDisclosure
+        open={disclosureOpen}
+        onAgree={handleDisclosureAgree}
+        onDecline={handleDisclosureDecline}
+      />
+
       <DurationPickerModal
         open={durationPickerOpen}
         onClose={() => !busy && setDurationPickerOpen(false)}

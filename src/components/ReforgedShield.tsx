@@ -7,6 +7,7 @@ import { usePremium } from '@/hooks/usePremium';
 import { useAuth } from '@/contexts/AuthContext';
 import { useScreenTimeBlocker, type PermissionState } from '@/hooks/useScreenTimeBlocker';
 import PaywallModal from '@/components/PaywallModal';
+import AccessibilityDisclosure from '@/components/AccessibilityDisclosure';
 
 
 const stagger = {
@@ -128,6 +129,26 @@ const ReforgedShield = () => {
   const [appCount, setAppCount] = useState(0);
   const [appBusy, setAppBusy] = useState(false);
   const [timePickerOpen, setTimePickerOpen] = useState(false);
+  // Prominent Disclosure (Google Play requirement) — shown right before any
+  // Accessibility Service permission request on Android.
+  const [disclosureOpen, setDisclosureOpen] = useState(false);
+  const pendingDisclosureAction = useRef<(() => void) | null>(null);
+
+  const showDisclosureThen = (action: () => void) => {
+    pendingDisclosureAction.current = action;
+    setDisclosureOpen(true);
+  };
+  const handleDisclosureAgree = () => {
+    setDisclosureOpen(false);
+    const action = pendingDisclosureAction.current;
+    pendingDisclosureAction.current = null;
+    action?.();
+  };
+  const handleDisclosureDecline = () => {
+    setDisclosureOpen(false);
+    pendingDisclosureAction.current = null;
+    toast('Permission declined. Shield cannot block apps or websites without it.');
+  };
 
   // tick clock so countdown UI updates smoothly
   useEffect(() => {

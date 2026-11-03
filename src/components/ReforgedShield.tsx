@@ -210,19 +210,29 @@ const ReforgedShield = () => {
       }
       // Premium: request native blocker permissions BEFORE engaging.
       if (blocker.isNative) {
-        setBusy(true);
-        let perm: PermissionState;
-        try {
-          perm = await blocker.requestAuthorization();
-        } catch (e: any) {
-          perm = { status: 'denied', error: e?.message || String(e) };
+        const requestPerms = async () => {
+          setBusy(true);
+          let perm: PermissionState;
+          try {
+            perm = await blocker.requestAuthorization();
+          } catch (e: any) {
+            perm = { status: 'denied', error: e?.message || String(e) };
+          }
+          setBusy(false);
+          if (perm.status !== 'authorized' && perm.status !== 'unsupported') {
+            setPermError(perm);
+            return;
+          }
+          setPermError(null);
+          setDurationPickerOpen(true);
+        };
+        // Android Accessibility Service requires a Prominent Disclosure first.
+        if (blocker.platform === 'android') {
+          showDisclosureThen(() => void requestPerms());
+        } else {
+          await requestPerms();
         }
-        setBusy(false);
-        if (perm.status !== 'authorized' && perm.status !== 'unsupported') {
-          setPermError(perm);
-          return;
-        }
-        setPermError(null);
+        return;
       }
       setDurationPickerOpen(true);
       return;
@@ -499,7 +509,7 @@ const ReforgedShield = () => {
                 {blocker.platform === 'android' && (
                   <div className="flex flex-wrap gap-2">
                     <button
-                      onClick={() => blocker.openAccessibilitySettings()}
+                      onClick={() => showDisclosureThen(() => void blocker.openAccessibilitySettings())}
                       className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs border transition-colors ${
                         permError.accessibility
                           ? 'border-border bg-secondary text-muted-foreground'

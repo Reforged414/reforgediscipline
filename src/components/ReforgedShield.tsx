@@ -7,6 +7,7 @@ import { usePremium } from '@/hooks/usePremium';
 import { useAuth } from '@/contexts/AuthContext';
 import { useScreenTimeBlocker, type PermissionState } from '@/hooks/useScreenTimeBlocker';
 import PaywallModal from '@/components/PaywallModal';
+import AccessibilityDisclosure from '@/components/AccessibilityDisclosure';
 
 
 const stagger = {
@@ -128,6 +129,26 @@ const ReforgedShield = () => {
   const [appCount, setAppCount] = useState(0);
   const [appBusy, setAppBusy] = useState(false);
   const [timePickerOpen, setTimePickerOpen] = useState(false);
+  // Prominent Disclosure (Google Play requirement) — shown right before any
+  // Accessibility Service permission request on Android.
+  const [disclosureOpen, setDisclosureOpen] = useState(false);
+  const pendingDisclosureAction = useRef<(() => void) | null>(null);
+
+  const showDisclosureThen = (action: () => void) => {
+    pendingDisclosureAction.current = action;
+    setDisclosureOpen(true);
+  };
+  const handleDisclosureAgree = () => {
+    setDisclosureOpen(false);
+    const action = pendingDisclosureAction.current;
+    pendingDisclosureAction.current = null;
+    action?.();
+  };
+  const handleDisclosureDecline = () => {
+    setDisclosureOpen(false);
+    pendingDisclosureAction.current = null;
+    toast('Permission declined. Shield cannot block apps or websites without it.');
+  };
 
   // tick clock so countdown UI updates smoothly
   useEffect(() => {
@@ -189,19 +210,29 @@ const ReforgedShield = () => {
       }
       // Premium: request native blocker permissions BEFORE engaging.
       if (blocker.isNative) {
-        setBusy(true);
-        let perm: PermissionState;
-        try {
-          perm = await blocker.requestAuthorization();
-        } catch (e: any) {
-          perm = { status: 'denied', error: e?.message || String(e) };
+        const requestPerms = async () => {
+          setBusy(true);
+          let perm: PermissionState;
+          try {
+            perm = await blocker.requestAuthorization();
+          } catch (e: any) {
+            perm = { status: 'denied', error: e?.message || String(e) };
+          }
+          setBusy(false);
+          if (perm.status !== 'authorized' && perm.status !== 'unsupported') {
+            setPermError(perm);
+            return;
+          }
+          setPermError(null);
+          setDurationPickerOpen(true);
+        };
+        // Android Accessibility Service requires a Prominent Disclosure first.
+        if (blocker.platform === 'android') {
+          showDisclosureThen(() => void requestPerms());
+        } else {
+          await requestPerms();
         }
-        setBusy(false);
-        if (perm.status !== 'authorized' && perm.status !== 'unsupported') {
-          setPermError(perm);
-          return;
-        }
-        setPermError(null);
+        return;
       }
       setDurationPickerOpen(true);
       return;
@@ -478,7 +509,7 @@ const ReforgedShield = () => {
                 {blocker.platform === 'android' && (
                   <div className="flex flex-wrap gap-2">
                     <button
-                      onClick={() => blocker.openAccessibilitySettings()}
+                      onClick={() => showDisclosureThen(() => void blocker.openAccessibilitySettings())}
                       className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs border transition-colors ${
                         permError.accessibility
                           ? 'border-border bg-secondary text-muted-foreground'
@@ -676,6 +707,12 @@ const ReforgedShield = () => {
         onClose={() => setPaywallOpen(false)}
         reason="Reforged Shield is a Premium feature. Block adult content system-wide."
         extraFeatures={[{ label: 'System-Wide Adult Content Blocker', desc: 'Stop temptation at the source — across every app.' }]}
+      />
+
+      <AccessibilityDisclosure
+        open={disclosureOpen}
+        onAgree={handleDisclosureAgree}
+        onDecline={handleDisclosureDecline}
       />
 
       <DurationPickerModal

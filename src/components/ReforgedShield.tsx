@@ -7,7 +7,7 @@ import { usePremium } from '@/hooks/usePremium';
 import { useAuth } from '@/contexts/AuthContext';
 import { useScreenTimeBlocker, type PermissionState } from '@/hooks/useScreenTimeBlocker';
 import PaywallModal from '@/components/PaywallModal';
-import AccessibilityDisclosure from '@/components/AccessibilityDisclosure';
+import AccessibilityDisclosureModal from '@/components/AccessibilityDisclosureModal';
 
 
 const stagger = {
@@ -147,7 +147,6 @@ const ReforgedShield = () => {
   const handleDisclosureDecline = () => {
     setDisclosureOpen(false);
     pendingDisclosureAction.current = null;
-    toast('Permission declined. Shield cannot block apps or websites without it.');
   };
 
   // tick clock so countdown UI updates smoothly
@@ -276,6 +275,26 @@ const ReforgedShield = () => {
 
   // ── App blocking ─────────────────────────────────────────────────────────
   const handleAppBlockToggle = async (v: boolean) => {
+    if (v && blocker.platform === 'android') {
+      if (!isPremium) {
+        setPaywallOpen(true);
+        return;
+      }
+      showDisclosureThen(() => {
+        void blocker.requestAuthorization().then((perm) => {
+          if (perm.status !== 'authorized') {
+            setPermError(perm);
+            return;
+          }
+          void applyAppBlockToggle(v);
+        });
+      });
+      return;
+    }
+    await applyAppBlockToggle(v);
+  };
+
+  const applyAppBlockToggle = async (v: boolean) => {
     if (appBusy) return;
     if (!isPremium) {
       setPaywallOpen(true);
@@ -386,6 +405,7 @@ const ReforgedShield = () => {
       <motion.div variants={fadeUp} className="flex flex-col items-center mb-10">
         <motion.button
           onClick={handleMasterToggle}
+          aria-label={config.active ? 'Deactivate Shield' : 'Activate Shield'}
           disabled={busy}
           whileTap={{ scale: 0.96 }}
           animate={config.active ? { scale: [1, 1.05, 1] } : { scale: 1 }}
@@ -534,10 +554,10 @@ const ReforgedShield = () => {
                 )}
                 <div className="mt-3 flex flex-wrap items-center gap-3">
                   <button
-                    onClick={async () => {
-                      // First bounce the user into the system Settings app
-                      // so they can approve Screen Time / Family Controls.
-                      await blocker.openSystemSettings().catch(() => undefined);
+                    onClick={() => {
+                      const openSettings = () => void blocker.openSystemSettings().catch(() => undefined);
+                      if (blocker.platform === 'android') showDisclosureThen(openSettings);
+                      else openSettings();
                     }}
                     className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs border border-primary/50 bg-primary/15 text-primary"
                   >
@@ -546,7 +566,7 @@ const ReforgedShield = () => {
                   </button>
                   <button
                     onClick={async () => {
-                      const next = await blocker.requestAuthorization();
+                      const next = await blocker.checkPermissions();
                       if (next.status === 'authorized') setPermError(null);
                       else setPermError(next);
                     }}
@@ -709,10 +729,10 @@ const ReforgedShield = () => {
         extraFeatures={[{ label: 'System-Wide Adult Content Blocker', desc: 'Stop temptation at the source — across every app.' }]}
       />
 
-      <AccessibilityDisclosure
+      <AccessibilityDisclosureModal
         open={disclosureOpen}
         onAgree={handleDisclosureAgree}
-        onDecline={handleDisclosureDecline}
+        onCancel={handleDisclosureDecline}
       />
 
       <DurationPickerModal

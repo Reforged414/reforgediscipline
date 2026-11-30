@@ -411,6 +411,7 @@ export type Database = {
         Returns: string
       }
       community_am_i_admin: { Args: never; Returns: boolean }
+      community_can_read_image: { Args: { _path: string }; Returns: boolean }
       community_get_comments: {
         Args: { _post_id: string }
         Returns: {

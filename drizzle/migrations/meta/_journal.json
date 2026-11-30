@@ -36,6 +36,13 @@
       "when": 1792445454500,
       "tag": "0004_add_has_seen_premium_tutorial",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796017412344,
+      "tag": "0005_restrict_community_forum_and_image_reads",
+      "breakpoints": true
     }
   ]
 }

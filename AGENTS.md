@@ -1,3 +1,4 @@
 - Community reads go through SECURITY DEFINER `community_*` RPCs that return handles only; writes of posts/comments go through the `community-submit` edge function (AI moderation). Why: authors' user_ids must never reach other clients.
 - Admin access is the `admin_users` table checked via `is_admin()` in RLS. Why: server-enforced moderation queue access.
 - Android Accessibility Settings entry points in Shield must pass through AccessibilityDisclosureModal; re-checks use checkPermissions without opening settings. Why: native permission navigation requires explicit disclosure consent.
+- Community forum reads use authenticated community_get_forums, and storage reads require community_can_read_image authorization against a visible or caller-owned post. Why: shared content remains available without exposing unrelated or blocked images.

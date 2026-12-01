@@ -47,7 +47,9 @@ describe('Accessibility disclosure consent', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Activate Shield' }));
     fireEvent.click(screen.getByRole('button', { name: 'Agree & Continue' }));
-    await waitFor(() => expect(blocker.requestAuthorization).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(blocker.openAccessibilitySettings).toHaveBeenCalledTimes(1));
+    expect(blocker.requestAuthorization).not.toHaveBeenCalled();
+    expect(blocker.checkPermissions).toHaveBeenCalledTimes(1);
 
     fireEvent.click(await screen.findByRole('button', { name: 'Open Settings' }));
     expect(blocker.openSystemSettings).not.toHaveBeenCalled();
@@ -55,12 +57,12 @@ describe('Accessibility disclosure consent', () => {
     expect(blocker.openSystemSettings).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByRole('button', { name: 'Accessibility' }));
-    expect(blocker.openAccessibilitySettings).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Agree & Continue' }));
     expect(blocker.openAccessibilitySettings).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Agree & Continue' }));
+    await waitFor(() => expect(blocker.openAccessibilitySettings).toHaveBeenCalledTimes(2));
 
     fireEvent.click(screen.getByRole('button', { name: 'Re-check permissions →' }));
-    await waitFor(() => expect(blocker.checkPermissions).toHaveBeenCalledTimes(1));
-    expect(blocker.requestAuthorization).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(blocker.checkPermissions).toHaveBeenCalledTimes(2));
+    expect(blocker.requestAuthorization).not.toHaveBeenCalled();
   });
 });

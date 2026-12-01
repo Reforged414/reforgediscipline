@@ -148,6 +148,20 @@ const ReforgedShield = () => {
     setDisclosureOpen(false);
     pendingDisclosureAction.current = null;
   };
+  const openAndroidAccessibilitySettings = async () => {
+    setBusy(true);
+    try {
+      // Consent has been explicit: invoke the native ACTION_ACCESSIBILITY_SETTINGS intent.
+      await blocker.openAccessibilitySettings();
+      const perm = await blocker.checkPermissions();
+      setPermError(perm.status === 'authorized' ? null : perm);
+    } catch (e: any) {
+      setPermError({ status: 'denied', error: e?.message || String(e) });
+      toast.error('Could not open Android Accessibility Settings.');
+    } finally {
+      setBusy(false);
+    }
+  };
 
   // tick clock so countdown UI updates smoothly
   useEffect(() => {
@@ -227,7 +241,7 @@ const ReforgedShield = () => {
         };
         // Android Accessibility Service requires a Prominent Disclosure first.
         if (blocker.platform === 'android') {
-          showDisclosureThen(() => void requestPerms());
+          showDisclosureThen(() => void openAndroidAccessibilitySettings());
         } else {
           await requestPerms();
         }
@@ -280,15 +294,7 @@ const ReforgedShield = () => {
         setPaywallOpen(true);
         return;
       }
-      showDisclosureThen(() => {
-        void blocker.requestAuthorization().then((perm) => {
-          if (perm.status !== 'authorized') {
-            setPermError(perm);
-            return;
-          }
-          void applyAppBlockToggle(v);
-        });
-      });
+      showDisclosureThen(() => void openAndroidAccessibilitySettings());
       return;
     }
     await applyAppBlockToggle(v);

@@ -10,6 +10,7 @@ const blocker = vi.hoisted(() => ({
   openAccessibilitySettings: vi.fn(async () => ({})),
   openSystemSettings: vi.fn(async () => ({})),
   checkAppSelection: vi.fn(async () => ({ hasSelection: false, appCount: 0, categoryCount: 0 })),
+  showAppPicker: vi.fn(async () => ({ selected: false, appCount: 0, categoryCount: 0 })),
 }));
 vi.mock('@/hooks/useScreenTimeBlocker', () => ({ useScreenTimeBlocker: () => blocker }));
 vi.mock('@/hooks/usePremium', () => ({ usePremium: () => ({ isPremium: true }) }));
@@ -19,6 +20,28 @@ vi.mock('@/components/PaywallModal', () => ({ default: () => null }));
 afterEach(() => { cleanup(); vi.clearAllMocks(); localStorage.clear(); });
 
 describe('Accessibility disclosure consent', () => {
+  it('checks Android permissions live before app selection or disclosure', async () => {
+    render(<ReforgedShield />);
+    const label = screen.getByText('Block Distracting Apps');
+    const toggle = label.closest('.flex')?.parentElement?.querySelector('button');
+    if (!toggle) throw new Error('App blocking toggle not found');
+    fireEvent.click(toggle);
+    await screen.findByRole('button', { name: 'Agree & Continue' });
+    expect(blocker.checkPermissions).toHaveBeenCalledTimes(1);
+    expect(blocker.showAppPicker).not.toHaveBeenCalled();
+    expect(blocker.openAccessibilitySettings).not.toHaveBeenCalled();
+  });
+  it('opens app selection without another disclosure when the live check is authorized', async () => {
+    blocker.checkPermissions.mockResolvedValueOnce({ status: 'authorized', accessibility: true });
+    render(<ReforgedShield />);
+    const toggle = screen.getByText('Block Distracting Apps').closest('.flex')?.parentElement?.querySelector('button');
+    if (!toggle) throw new Error('App blocking toggle not found');
+    fireEvent.click(toggle);
+    await waitFor(() => expect(blocker.showAppPicker).toHaveBeenCalledTimes(1));
+    expect(blocker.checkPermissions).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('button', { name: 'Agree & Continue' })).toBeNull();
+    expect(blocker.openAccessibilitySettings).not.toHaveBeenCalled();
+  });
   it('opens settings only after explicit agreement', () => {
     const openSettings = vi.fn();
     const cancel = vi.fn();

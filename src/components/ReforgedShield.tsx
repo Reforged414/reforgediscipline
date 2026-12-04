@@ -8,6 +8,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useScreenTimeBlocker, type PermissionState } from '@/hooks/useScreenTimeBlocker';
 import PaywallModal from '@/components/PaywallModal';
 import AccessibilityDisclosureModal from '@/components/AccessibilityDisclosureModal';
+import AndroidAppPickerModal from '@/components/AndroidAppPickerModal';
 
 
 const stagger = {
@@ -118,7 +119,7 @@ function formatRemaining(ms: number) {
 const ReforgedShield = () => {
   const { isPremium } = usePremium();
   const { user } = useAuth();
-  const blocker = useScreenTimeBlocker();
+  const blocker = useScreenTimeBlocker(user?.id);
   const [config, setConfig] = useState<ShieldConfig>(() => readConfig(user?.id));
   const [paywallOpen, setPaywallOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -182,13 +183,15 @@ const ReforgedShield = () => {
     setConfig(readConfig(user?.id));
   }, [user?.id]);
 
-  // hydrate current native app selection
+  // Hydrate selection whenever the signed-in account changes.
   useEffect(() => {
+    let cancelled = false;
     blocker
       .checkAppSelection(user?.id)
-      .then((s) => setAppCount(s.appCount + s.categoryCount))
+      .then((s) => { if (!cancelled) setAppCount(s.appCount + s.categoryCount); })
       .catch(() => undefined);
-  }, []);
+    return () => { cancelled = true; };
+  }, [user?.id, blocker.checkAppSelection]);
 
 
 
@@ -289,13 +292,20 @@ const ReforgedShield = () => {
 
   // ── App blocking ─────────────────────────────────────────────────────────
   const handleAppBlockToggle = async (v: boolean) => {
+    if (appBusy) return;
     if (v && blocker.platform === 'android') {
       if (!isPremium) {
         setPaywallOpen(true);
         return;
       }
-      showDisclosureThen(() => void openAndroidAccessibilitySettings());
-      return;
+      // Always check live permissions, including after returning from Settings.
+      const perm = await blocker.checkPermissions();
+      if (perm.status !== 'authorized') {
+        setPermError(perm);
+        showDisclosureThen(() => void openAndroidAccessibilitySettings());
+        return;
+      }
+      setPermError(null);
     }
     await applyAppBlockToggle(v);
   };
@@ -321,6 +331,11 @@ const ReforgedShield = () => {
           }
           selection = await blocker.checkAppSelection(user?.id);
         }
+        if (!selection.hasSelection) {
+          setAppCount(0);
+          toast('No apps selected.');
+          return;
+        }
         const res = await blocker.activateAppShield(user?.id);
         if (!res.active) {
           toast.error('Could not activate app blocking.');
@@ -328,7 +343,7 @@ const ReforgedShield = () => {
         }
         setAppCount(selection.appCount + selection.categoryCount);
         update({ blockApps: true });
-        toast.success('Distracting apps blocked.');
+        toast.success(blocker.platform === 'android' ? 'App blocking preference saved.' : 'Distracting apps blocked.');
       }
     } finally {
       setAppBusy(false);
@@ -347,7 +362,12 @@ const ReforgedShield = () => {
       if (!picked.selected) return;
       const selection = await blocker.checkAppSelection(user?.id);
       setAppCount(selection.appCount + selection.categoryCount);
-      await blocker.activateAppShield(user?.id);
+      if (!selection.hasSelection) {
+        await blocker.deactivateAppShield();
+        update({ blockApps: false });
+      } else if (config.blockApps) {
+        await blocker.activateAppShield(user?.id);
+      }
       toast.success('Selection updated.');
     } finally {
       setAppBusy(false);
@@ -640,7 +660,7 @@ const ReforgedShield = () => {
                 exit={{ opacity: 0, y: -4 }}
                 className="text-[11px] text-primary/80 mt-1.5 ml-4"
               >
-                {appCount} apps blocked
+                {appCount} apps {blocker.platform === 'android' ? 'selected' : 'blocked'}
               </motion.p>
             )}
           </AnimatePresence>
@@ -740,6 +760,15 @@ const ReforgedShield = () => {
         onAgree={handleDisclosureAgree}
         onCancel={handleDisclosureDecline}
       />
+
+      {blocker.androidAppPicker && (
+        <AndroidAppPickerModal
+          key={blocker.androidAppPicker.userId || 'guest'}
+          userId={blocker.androidAppPicker.userId}
+          onSave={packages => blocker.finishAndroidAppPicker(packages)}
+          onCancel={() => blocker.finishAndroidAppPicker()}
+        />
+      )}
 
       <DurationPickerModal
         open={durationPickerOpen}

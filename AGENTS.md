@@ -2,3 +2,4 @@
 - Admin access is the `admin_users` table checked via `is_admin()` in RLS. Why: server-enforced moderation queue access.
 - Android Accessibility Settings entry points in Shield must pass through AccessibilityDisclosureModal; re-checks use checkPermissions without opening settings. Why: native permission navigation requires explicit disclosure consent.
 - Community forum reads use authenticated community_get_forums, and storage reads require community_can_read_image authorization against a visible or caller-owned post. Why: shared content remains available without exposing unrelated or blocked images.
+- Android app selection and requested blocking state live in per-account localStorage; useScreenTimeBlocker owns the picker promise and Shield renders the modal. Why: Android has no system picker, and selection must survive restarts without claiming native enforcement before it exists.

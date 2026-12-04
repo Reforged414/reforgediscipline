@@ -1,4 +1,5 @@
 # Roadmap
+- [x] Add per-account Android app picker and persisted blocking state; preserve live permission checks and verify flows.
 - [x] Restrict direct forum reads while retaining signed-in Community access.
 - [x] Restrict Community images to authorized, post-linked files and verify both selected findings.
 - [x] Fix global floating "+" FAB overlap (BottomNav) — verified on all tabs

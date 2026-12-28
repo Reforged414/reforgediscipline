@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Capacitor, registerPlugin } from '@capacitor/core';
-import { androidSelectionCounts, saveAndroidAppSelection, setAndroidAppBlocking } from '@/lib/androidAppSelection';
+import { androidSelectionCounts, readAndroidAppState, saveAndroidAppSelection, setAndroidAppBlocking } from '@/lib/androidAppSelection';
 
 /**
  * Unified JS surface for the native blocker bridges:
@@ -28,6 +28,10 @@ export interface AppSelectionState {
   categoryCount: number;
 }
 
+export interface ActivateShieldOptions {
+  packages?: string[];
+}
+
 /** iOS plugin — must match WebBlockerPlugin.swift's CAPBridgedPlugin declaration */
 interface IOSWebBlockerPlugin {
   requestAuthorization(): Promise<{ status: string; error?: string }>;
@@ -44,14 +48,29 @@ interface IOSWebBlockerPlugin {
 
 
 /** Android plugin — matches @CapacitorPlugin(name = "ScreenTimeShield") */
-interface AndroidShieldPlugin {
+export interface ScreenTimeShieldPlugin {
   requestAuthorization(): Promise<PermissionState>;
   checkPermissions(): Promise<PermissionState>;
   openAccessibilitySettings(): Promise<{ opened?: boolean }>;
   openUsageAccessSettings(): Promise<{ opened?: boolean }>;
-  activateShield(): Promise<{ active: boolean; reason?: string }>;
+  setBlockedApps(options: { packages: string[] }): Promise<{ saved: boolean; count: number }>;
+  activateShield(options?: ActivateShieldOptions): Promise<{ active: boolean; reason?: string }>;
   deactivateShield(): Promise<{ active: boolean }>;
 }
+
+const screenTimeShieldWeb: ScreenTimeShieldPlugin = {
+  requestAuthorization: async () => ({ status: 'unsupported' }),
+  checkPermissions: async () => ({ status: 'unsupported' }),
+  openAccessibilitySettings: async () => ({ opened: false }),
+  openUsageAccessSettings: async () => ({ opened: false }),
+  setBlockedApps: async ({ packages }) => ({ saved: true, count: packages.length }),
+  activateShield: async () => ({ active: false, reason: 'web' }),
+  deactivateShield: async () => ({ active: false }),
+};
+
+export const ScreenTimeShield = registerPlugin<ScreenTimeShieldPlugin>('ScreenTimeShield', {
+  web: () => Promise.resolve(screenTimeShieldWeb),
+});
 
 const platform = Capacitor.getPlatform();
 
@@ -60,10 +79,7 @@ const iosWebBlocker =
     ? registerPlugin<IOSWebBlockerPlugin>('WebBlockerPlugin')
     : null;
 
-const androidShield =
-  platform === 'android'
-    ? registerPlugin<AndroidShieldPlugin>('ScreenTimeShield')
-    : null;
+const androidShield = platform === 'android' ? ScreenTimeShield : null;
 
 function normalizeStatus(s: string | undefined): AuthorizationStatus {
   if (s === 'authorized' || s === 'denied' || s === 'notDetermined' || s === 'unsupported') return s;
@@ -111,9 +127,13 @@ async function checkPermissionsImpl(): Promise<PermissionState> {
   }
 }
 
-async function activateImpl() {
+async function activateImpl(options: ActivateShieldOptions = {}) {
   if (iosWebBlocker) return iosWebBlocker.activateShield();
-  if (androidShield) return androidShield.activateShield();
+  if (androidShield) {
+    const packages = options.packages ?? [];
+    await androidShield.setBlockedApps({ packages });
+    return androidShield.activateShield({ packages });
+  }
   return { active: false, reason: 'web' };
 }
 
@@ -144,7 +164,7 @@ async function openSystemSettingsImpl() {
   return { opened: false };
 }
 
-// Android selection and requested blocking state are local; native package enforcement is pending.
+// Android selection is also persisted locally so each account keeps its picker state.
 type PickerResult = { selected: boolean; appCount: number; categoryCount: number };
 function androidPickerResult(userId: string | undefined, selected: boolean): PickerResult {
   const { appCount, categoryCount } = androidSelectionCounts(userId);
@@ -165,9 +185,13 @@ async function showAppPickerImpl(userId?: string, openAndroidPicker?: (userId?: 
 
 async function activateAppShieldImpl(userId?: string) {
   if (iosWebBlocker) return iosWebBlocker.activateAppShield({ userId });
-  // Selected package names are persisted alongside active state for the future
-  // ScreenTimeShield.activateAppShield({ userId, packages }) native implementation.
-  if (androidShield) return setAndroidAppBlocking(userId, true);
+  if (androidShield) {
+    const { packages } = readAndroidAppState(userId);
+    if (packages.length === 0) return { active: false, reason: 'no-selection' };
+    const result = await activateImpl({ packages });
+    if (!result.active) return result;
+    return setAndroidAppBlocking(userId, true);
+  }
   return { active: false, reason: 'unsupported' };
 }
 
@@ -251,7 +275,10 @@ export function useScreenTimeBlocker(userId?: string) {
   const openAccessibilitySettings = useCallback(() => openAccessibilityImpl(), []);
   const openUsageAccessSettings = useCallback(() => openUsageAccessImpl(), []);
   const openSystemSettings = useCallback(() => openSystemSettingsImpl(), []);
-  const activate = useCallback(() => activateImpl(), []);
+  const activate = useCallback((options: ActivateShieldOptions = {}) => activateImpl({
+    ...options,
+    packages: options.packages ?? (platform === 'android' ? readAndroidAppState(userId).packages : undefined),
+  }), [userId]);
   const deactivate = useCallback(() => deactivateImpl(), []);
 
   const showAppPicker = useCallback((pickerUserId?: string) => showAppPickerImpl(pickerUserId ?? userId, openAndroidPicker), [userId, openAndroidPicker]);

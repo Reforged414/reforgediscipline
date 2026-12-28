@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import AccessibilityDisclosureModal from './AccessibilityDisclosureModal';
 import ReforgedShield from './ReforgedShield';
+import { getShieldConfigStorageKey } from '@/lib/shieldSuggestion';
 
 const blocker = vi.hoisted(() => ({
   platform: 'android', isNative: true,
@@ -20,6 +21,19 @@ vi.mock('@/components/PaywallModal', () => ({ default: () => null }));
 afterEach(() => { cleanup(); vi.clearAllMocks(); localStorage.clear(); });
 
 describe('Accessibility disclosure consent', () => {
+  it('locks the app toggle and picker while Shield app blocking is active', () => {
+    localStorage.setItem(getShieldConfigStorageKey('consent-test-user'), JSON.stringify({ active: true, blockApps: true }));
+    render(<ReforgedShield />);
+    const toggle = screen.getByRole('button', { name: 'Block Distracting Apps' });
+    const edit = screen.getByRole('button', { name: 'Edit Selection' });
+    expect(toggle).toBeDisabled();
+    expect(edit).toBeDisabled();
+    fireEvent.click(toggle);
+    fireEvent.click(edit);
+    expect(blocker.showAppPicker).not.toHaveBeenCalled();
+    expect(JSON.parse(localStorage.getItem(getShieldConfigStorageKey('consent-test-user'))!).blockApps).toBe(true);
+  });
+
   it('checks Android permissions live before app selection or disclosure', async () => {
     render(<ReforgedShield />);
     const label = screen.getByText('Block Distracting Apps');

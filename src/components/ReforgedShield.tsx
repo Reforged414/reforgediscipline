@@ -9,6 +9,7 @@ import { useScreenTimeBlocker, type PermissionState } from '@/hooks/useScreenTim
 import PaywallModal from '@/components/PaywallModal';
 import AccessibilityDisclosureModal from '@/components/AccessibilityDisclosureModal';
 import AndroidAppPickerModal from '@/components/AndroidAppPickerModal';
+import { readAndroidAppState } from '@/lib/androidAppSelection';
 
 
 const stagger = {
@@ -78,16 +79,6 @@ function nextOccurrence(hhmm: string, from = Date.now()) {
   return d.getTime();
 }
 
-
-// Hook points for the future native integration.
-async function activateShield(_cfg: ShieldConfig): Promise<boolean> {
-  // TODO (native): call Capacitor plugin wrapping iOS Screen Time + DNS profile.
-  return true;
-}
-async function deactivateShield(): Promise<boolean> {
-  // TODO (native): tear down DNS profile / Screen Time restrictions.
-  return true;
-}
 
 function readConfig(userId?: string | null): ShieldConfig {
   try {
@@ -199,9 +190,11 @@ const ReforgedShield = () => {
   useEffect(() => {
     if (config.active && config.cooldownUntil && now >= config.cooldownUntil) {
       (async () => {
-        await deactivateShield();
-        update({ active: false, lockUntil: null, cooldownUntil: null });
-        toast('Cooldown complete. Shield deactivated.');
+        const ok = await deactivateShield();
+        if (ok) {
+          update({ active: false, lockUntil: null, cooldownUntil: null });
+          toast('Cooldown complete. Shield deactivated.');
+        }
       })();
     }
   }, [now, config.active, config.cooldownUntil]);
@@ -216,6 +209,28 @@ const ReforgedShield = () => {
 
   const isLocked = !!config.lockUntil && now < config.lockUntil;
   const inCooldown = !!config.cooldownUntil && now < config.cooldownUntil;
+  const appSelectionLocked = config.active && config.blockApps;
+  const explainAppSelectionLock = () => toast('Turn off Shield before changing blocked apps.');
+
+  const activateShield = async (_cfg: ShieldConfig): Promise<boolean> => {
+    try {
+      const packages = blocker.platform === 'android' ? readAndroidAppState(user?.id).packages : undefined;
+      const result = await blocker.activate({ packages });
+      return !blocker.isNative || result.active;
+    } catch {
+      toast.error('Could not activate Shield. Check device permissions and try again.');
+      return false;
+    }
+  };
+  const deactivateShield = async (): Promise<boolean> => {
+    try {
+      const result = await blocker.deactivate();
+      return !blocker.isNative || !result.active;
+    } catch {
+      toast.error('Could not deactivate Shield. Try again.');
+      return false;
+    }
+  };
 
   const handleMasterToggle = async () => {
     if (busy) return;
@@ -292,6 +307,7 @@ const ReforgedShield = () => {
 
   // ── App blocking ─────────────────────────────────────────────────────────
   const handleAppBlockToggle = async (v: boolean) => {
+    if (appSelectionLocked) { explainAppSelectionLock(); return; }
     if (appBusy) return;
     if (v && blocker.platform === 'android') {
       if (!isPremium) {
@@ -345,12 +361,15 @@ const ReforgedShield = () => {
         update({ blockApps: true });
         toast.success(blocker.platform === 'android' ? 'App blocking preference saved.' : 'Distracting apps blocked.');
       }
+    } catch {
+      toast.error('Could not update app blocking. Try again.');
     } finally {
       setAppBusy(false);
     }
   };
 
   const editAppSelection = async () => {
+    if (appSelectionLocked) { explainAppSelectionLock(); return; }
     if (appBusy) return;
     if (!isPremium) {
       setPaywallOpen(true);
@@ -369,6 +388,8 @@ const ReforgedShield = () => {
         await blocker.activateAppShield(user?.id);
       }
       toast.success('Selection updated.');
+    } catch {
+      toast.error('Could not update blocked apps. Try again.');
     } finally {
       setAppBusy(false);
     }
@@ -637,15 +658,17 @@ const ReforgedShield = () => {
           <SubToggle
             icon={<LayoutGrid size={18} />}
             label="Block Distracting Apps"
-            desc="Shields the apps you select"
+            desc={appSelectionLocked ? 'Turn off Shield to change blocked apps' : 'Shields the apps you select'}
             enabled={config.blockApps}
             onToggle={handleAppBlockToggle}
-            disabled={appBusy}
+            disabled={appBusy || appSelectionLocked}
+            onDisabledClick={appSelectionLocked ? explainAppSelectionLock : undefined}
             trailing={
               config.blockApps ? (
                 <button
                   onClick={editAppSelection}
-                  className="text-[10px] tracking-widest uppercase text-primary shrink-0"
+                  disabled={appBusy || appSelectionLocked}
+                  className="text-[10px] tracking-widest uppercase text-primary shrink-0 disabled:opacity-50"
                 >
                   Edit Selection
                 </button>
@@ -767,6 +790,7 @@ const ReforgedShield = () => {
           userId={blocker.androidAppPicker.userId}
           onSave={packages => blocker.finishAndroidAppPicker(packages)}
           onCancel={() => blocker.finishAndroidAppPicker()}
+          locked={appSelectionLocked}
         />
       )}
 
@@ -912,11 +936,17 @@ interface SubToggleProps {
   enabled: boolean;
   onToggle: (v: boolean) => void;
   disabled?: boolean;
+  onDisabledClick?: () => void;
   trailing?: React.ReactNode;
 }
 
-const SubToggle = ({ icon, label, desc, enabled, onToggle, disabled, trailing }: SubToggleProps) => (
+const SubToggle = ({ icon, label, desc, enabled, onToggle, disabled, onDisabledClick, trailing }: SubToggleProps) => (
   <div
+    onClickCapture={disabled && onDisabledClick ? (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      onDisabledClick();
+    } : undefined}
     className={`flex items-center gap-3 bg-secondary rounded-xl px-4 py-3 transition-opacity ${
       disabled ? 'opacity-50' : ''
     }`}
@@ -937,6 +967,7 @@ const SubToggle = ({ icon, label, desc, enabled, onToggle, disabled, trailing }:
         enabled ? 'bg-primary' : 'bg-background border border-border'
       }`}
       aria-pressed={enabled}
+      aria-label={label}
     >
       <motion.span
         layout

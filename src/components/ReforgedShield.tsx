@@ -1,4 +1,5 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
+import { App as CapacitorApp } from '@capacitor/app';
 import { SHIELD_CONFIG_EVENT, getShieldConfigStorageKey } from '@/lib/shieldSuggestion';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Shield, ShieldCheck, Globe, Search, Lock, Sparkles, AlertTriangle, X, Settings as SettingsIcon, LayoutGrid, EyeOff, Clock } from 'lucide-react';
@@ -94,6 +95,9 @@ const LOCK_OPTIONS: { label: string; hours: number }[] = [
   { label: '30 Days', hours: 24 * 30 },
 ];
 
+/** Android reports each permission separately; only an explicit `false` counts as missing. */
+const androidPermsMissing = (perm: PermissionState) => perm.accessibility === false || perm.usageAccess === false;
+
 function formatRemaining(ms: number) {
   if (ms <= 0) return '0s';
   const s = Math.floor(ms / 1000);
@@ -139,14 +143,93 @@ const ReforgedShield = () => {
   const handleDisclosureDecline = () => {
     setDisclosureOpen(false);
     pendingDisclosureAction.current = null;
+    afterAndroidGrant.current = null;
   };
+
+  // ── Android permission state ─────────────────────────────────────────────
+  // `checkPermissions()` is the single source of truth: it runs on mount, on
+  // every resume and before every action that needs the permissions.
+  const [androidPermsGranted, setAndroidPermsGranted] = useState(false);
+  const afterAndroidGrant = useRef<(() => void) | null>(null);
+  const shieldActiveRef = useRef(config.active);
+  shieldActiveRef.current = config.active;
+
+  /** `surface` shows the prompt for a missing permission; background checks only refresh one already shown (or a revoked permission while Shield is on). */
+  const refreshAndroidPermissions = useCallback(async (surface: boolean): Promise<PermissionState> => {
+    let perm: PermissionState;
+    try {
+      perm = await blocker.checkPermissions();
+    } catch (e: any) {
+      perm = { status: 'denied', error: e?.message || String(e) };
+    }
+    if (androidPermsMissing(perm)) {
+      setAndroidPermsGranted(false);
+      setPermError((prev) => (surface || prev || shieldActiveRef.current ? perm : prev));
+    } else if (perm.status === 'authorized') {
+      // Both granted: dismiss every prompt and continue whatever was waiting.
+      setAndroidPermsGranted(true);
+      setPermError(null);
+      setDisclosureOpen(false);
+      pendingDisclosureAction.current = null;
+      const next = afterAndroidGrant.current;
+      afterAndroidGrant.current = null;
+      next?.();
+    }
+    return perm;
+  }, [blocker.checkPermissions]);
+
+  useEffect(() => {
+    if (blocker.platform !== 'android') return;
+    void refreshAndroidPermissions(false);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void refreshAndroidPermissions(false);
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    let cancelled = false;
+    let handle: { remove: () => Promise<void> } | undefined;
+    Promise.resolve(CapacitorApp.addListener('appStateChange', ({ isActive }) => {
+      if (isActive) void refreshAndroidPermissions(false);
+    }))
+      .then((h) => { if (cancelled) void h.remove(); else handle = h; })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', onVisible);
+      void handle?.remove();
+    };
+  }, [blocker.platform, refreshAndroidPermissions]);
+
+  /** Sends the user to Settings only for the permission that is actually missing. */
+  const requestMissingAndroidPermission = (perm: PermissionState) => {
+    if (perm.accessibility === false) {
+      showDisclosureThen(() => void openAndroidAccessibilitySettings());
+    } else if (perm.usageAccess === false) {
+      void blocker.openUsageAccessSettings().catch(() => undefined);
+    }
+  };
+
+  /** Live check before an Android action. Returns true when both permissions are granted. */
+  const ensureAndroidPermissions = async (onGranted: () => void): Promise<boolean> => {
+    afterAndroidGrant.current = null;
+    const perm = await refreshAndroidPermissions(true);
+    if (androidPermsMissing(perm)) {
+      afterAndroidGrant.current = onGranted;
+      requestMissingAndroidPermission(perm);
+      return false;
+    }
+    if (perm.status !== 'authorized') {
+      toast.error('Could not check Android permissions. Try again.');
+      return false;
+    }
+    return true;
+  };
+
   const openAndroidAccessibilitySettings = async () => {
     setBusy(true);
     try {
       // Consent has been explicit: invoke the native ACTION_ACCESSIBILITY_SETTINGS intent.
+      // The result is read by the resume check once the user comes back.
       await blocker.openAccessibilitySettings();
-      const perm = await blocker.checkPermissions();
-      setPermError(perm.status === 'authorized' ? null : perm);
     } catch (e: any) {
       setPermError({ status: 'denied', error: e?.message || String(e) });
       toast.error('Could not open Android Accessibility Settings.');
@@ -210,7 +293,13 @@ const ReforgedShield = () => {
   const isLocked = !!config.lockUntil && now < config.lockUntil;
   const inCooldown = !!config.cooldownUntil && now < config.cooldownUntil;
   const appSelectionLocked = config.active && config.blockApps;
-  const explainAppSelectionLock = () => toast('Turn off Shield before changing blocked apps.');
+  // Android can still add apps while locked (never remove); iOS has no add-only picker.
+  const appEditLocked = appSelectionLocked && blocker.platform !== 'android';
+  const explainAppSelectionLock = () => toast(
+    blocker.platform === 'android'
+      ? 'Turn off Shield to stop app blocking or remove apps. You can still add apps.'
+      : 'Turn off Shield before changing blocked apps.',
+  );
 
   const activateShield = async (_cfg: ShieldConfig): Promise<boolean> => {
     try {
@@ -257,9 +346,12 @@ const ReforgedShield = () => {
           setPermError(null);
           setDurationPickerOpen(true);
         };
-        // Android Accessibility Service requires a Prominent Disclosure first.
+        // Android: only prompt (behind the Prominent Disclosure) when a permission is really missing.
         if (blocker.platform === 'android') {
-          showDisclosureThen(() => void openAndroidAccessibilitySettings());
+          setBusy(true);
+          const granted = await ensureAndroidPermissions(() => setDurationPickerOpen(true));
+          setBusy(false);
+          if (granted) setDurationPickerOpen(true);
         } else {
           await requestPerms();
         }
@@ -273,7 +365,8 @@ const ReforgedShield = () => {
       toast.error('Cooldown active. Shield will deactivate when the timer ends.');
       return;
     }
-    if (isLocked) {
+    // Android never turns off directly: typed statement + cooldown, every time.
+    if (isLocked || blocker.platform === 'android') {
       setIronLockOpen(true);
       return;
     }
@@ -315,13 +408,7 @@ const ReforgedShield = () => {
         return;
       }
       // Always check live permissions, including after returning from Settings.
-      const perm = await blocker.checkPermissions();
-      if (perm.status !== 'authorized') {
-        setPermError(perm);
-        showDisclosureThen(() => void openAndroidAccessibilitySettings());
-        return;
-      }
-      setPermError(null);
+      if (!(await ensureAndroidPermissions(() => void applyAppBlockToggle(true)))) return;
     }
     await applyAppBlockToggle(v);
   };
@@ -369,7 +456,7 @@ const ReforgedShield = () => {
   };
 
   const editAppSelection = async () => {
-    if (appSelectionLocked) { explainAppSelectionLock(); return; }
+    if (appEditLocked) { explainAppSelectionLock(); return; }
     if (appBusy) return;
     if (!isPremium) {
       setPaywallOpen(true);
@@ -456,7 +543,7 @@ const ReforgedShield = () => {
           disabled={busy}
           whileTap={{ scale: 0.96 }}
           animate={config.active ? { scale: [1, 1.05, 1] } : { scale: 1 }}
-          transition={{ type: 'spring', stiffness: 300, damping: 14 }}
+          transition={config.active ? { duration: 0.45, ease: 'easeOut' } : { type: 'spring', stiffness: 300, damping: 14 }}
           className="relative w-48 h-48 rounded-full flex items-center justify-center"
         >
           <AnimatePresence>
@@ -576,7 +663,8 @@ const ReforgedShield = () => {
                 {blocker.platform === 'android' && (
                   <div className="flex flex-wrap gap-2">
                     <button
-                      onClick={() => showDisclosureThen(() => void blocker.openAccessibilitySettings())}
+                      onClick={() => showDisclosureThen(() => void openAndroidAccessibilitySettings())}
+                      disabled={permError.accessibility === true}
                       className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs border transition-colors ${
                         permError.accessibility
                           ? 'border-border bg-secondary text-muted-foreground'
@@ -588,6 +676,7 @@ const ReforgedShield = () => {
                     </button>
                     <button
                       onClick={() => blocker.openUsageAccessSettings()}
+                      disabled={permError.usageAccess === true}
                       className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs border transition-colors ${
                         permError.usageAccess
                           ? 'border-border bg-secondary text-muted-foreground'
@@ -603,8 +692,9 @@ const ReforgedShield = () => {
                   <button
                     onClick={() => {
                       const openSettings = () => void blocker.openSystemSettings().catch(() => undefined);
-                      if (blocker.platform === 'android') showDisclosureThen(openSettings);
-                      else openSettings();
+                      if (blocker.platform !== 'android') openSettings();
+                      else if (permError.accessibility === true && permError.usageAccess === false) void blocker.openUsageAccessSettings().catch(() => undefined);
+                      else showDisclosureThen(openSettings);
                     }}
                     className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs border border-primary/50 bg-primary/15 text-primary"
                   >
@@ -613,6 +703,7 @@ const ReforgedShield = () => {
                   </button>
                   <button
                     onClick={async () => {
+                      if (blocker.platform === 'android') { await refreshAndroidPermissions(true); return; }
                       const next = await blocker.checkPermissions();
                       if (next.status === 'authorized') setPermError(null);
                       else setPermError(next);
@@ -658,7 +749,7 @@ const ReforgedShield = () => {
           <SubToggle
             icon={<LayoutGrid size={18} />}
             label="Block Distracting Apps"
-            desc={appSelectionLocked ? 'Turn off Shield to change blocked apps' : 'Shields the apps you select'}
+            desc={appSelectionLocked ? (appEditLocked ? 'Turn off Shield to change blocked apps' : 'Add-only while Shield is active') : 'Shields the apps you select'}
             enabled={config.blockApps}
             onToggle={handleAppBlockToggle}
             disabled={appBusy || appSelectionLocked}
@@ -667,7 +758,8 @@ const ReforgedShield = () => {
               config.blockApps ? (
                 <button
                   onClick={editAppSelection}
-                  disabled={appBusy || appSelectionLocked}
+                  data-lock-exempt={appEditLocked ? undefined : ''}
+                  disabled={appBusy || appEditLocked}
                   className="text-[10px] tracking-widest uppercase text-primary shrink-0 disabled:opacity-50"
                 >
                   Edit Selection
@@ -943,6 +1035,7 @@ interface SubToggleProps {
 const SubToggle = ({ icon, label, desc, enabled, onToggle, disabled, onDisabledClick, trailing }: SubToggleProps) => (
   <div
     onClickCapture={disabled && onDisabledClick ? (event) => {
+      if ((event.target as HTMLElement).closest('[data-lock-exempt]')) return;
       event.preventDefault();
       event.stopPropagation();
       onDisabledClick();
@@ -1100,16 +1193,18 @@ const IronLockOverlay = ({
             <div className="flex items-center justify-between mb-4">
               <div className="flex items-center gap-2" style={{ color: 'hsl(0 90% 65%)' }}>
                 <AlertTriangle size={20} />
-                <span className="font-display tracking-[0.3em] text-sm uppercase">Iron Lock Active</span>
+                <span className="font-display tracking-[0.3em] text-sm uppercase">{remainingLockMs > 0 ? 'Iron Lock Active' : 'Shield Active'}</span>
               </div>
               <button onClick={onClose} style={{ color: 'hsl(0 60% 70%)' }}>
                 <X size={20} />
               </button>
             </div>
 
-            <p className="text-[11px] tracking-widest uppercase mb-2" style={{ color: 'hsl(0 70% 70%)' }}>
-              Lock remaining: {formatRemaining(remainingLockMs)}
-            </p>
+            {remainingLockMs > 0 && (
+              <p className="text-[11px] tracking-widest uppercase mb-2" style={{ color: 'hsl(0 70% 70%)' }}>
+                Lock remaining: {formatRemaining(remainingLockMs)}
+              </p>
+            )}
             <h3 className="font-display text-2xl tracking-wider mb-3" style={{ color: 'hsl(0 0% 98%)' }}>
               Are you certain?
             </h3>

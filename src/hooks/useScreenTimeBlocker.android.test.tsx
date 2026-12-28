@@ -58,16 +58,19 @@ describe('Android app selection', () => {
     expect(nativeShield.deactivateShield).toHaveBeenCalledTimes(1);
   });
 
-  it('prevents saving or removing apps while the Shield lock is active', () => {
+  it('is add-only while the Shield lock is active: saved apps stay, new ones are combined', async () => {
     saveAndroidAppSelection('alice', ['com.instagram.android']);
     const onSave = vi.fn();
     render(<AndroidAppPickerModal userId="alice" onSave={onSave} onCancel={vi.fn()} locked />);
     const instagram = screen.getByRole('checkbox', { name: 'Instagram' });
+    expect(instagram).toBeChecked();
     expect(instagram).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Save Selection' })).toBeDisabled();
     fireEvent.click(instagram);
-    expect(onSave).not.toHaveBeenCalled();
-    expect(nativeShield.setBlockedApps).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'YouTube' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save Selection' }));
+    const combined = ['com.instagram.android', 'com.google.android.youtube'];
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith(combined));
+    expect(nativeShield.setBlockedApps).toHaveBeenCalledWith({ packages: combined });
   });
 
   it('cancel preserves previous selections and resolves selected false', async () => {

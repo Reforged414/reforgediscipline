@@ -4,11 +4,16 @@ import { readAndroidAppState, saveAndroidAppSelection } from '@/lib/androidAppSe
 import AndroidAppPickerModal from '@/components/AndroidAppPickerModal';
 import { useScreenTimeBlocker } from './useScreenTimeBlocker';
 
+const nativeShield = vi.hoisted(() => ({
+  setBlockedApps: vi.fn(async ({ packages }: { packages: string[] }) => ({ saved: true, count: packages.length })),
+  activateShield: vi.fn(async () => ({ active: true })),
+  deactivateShield: vi.fn(async () => ({ active: false })),
+}));
 vi.mock('@capacitor/core', () => ({
   Capacitor: { getPlatform: () => 'android', isNativePlatform: () => true },
-  registerPlugin: () => ({}),
+  registerPlugin: () => nativeShield,
 }));
-afterEach(() => { cleanup(); localStorage.clear(); });
+afterEach(() => { cleanup(); localStorage.clear(); vi.clearAllMocks(); });
 
 describe('Android app selection', () => {
   it('returns per-account saved package counts with no categories', async () => {
@@ -34,6 +39,35 @@ describe('Android app selection', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save Selection' }));
     await waitFor(() => expect(readAndroidAppState('alice')).toEqual({ packages: ['com.instagram.android', 'com.example.distraction'], active: true }));
     expect(readAndroidAppState('bob').active).toBe(false);
+    expect(nativeShield.setBlockedApps).toHaveBeenCalledWith({ packages: ['com.instagram.android', 'com.example.distraction'] });
+    expect(nativeShield.activateShield).toHaveBeenCalledWith({ packages: ['com.instagram.android', 'com.example.distraction'] });
+  });
+
+  it('forwards packages whenever the Android Shield is activated', async () => {
+    saveAndroidAppSelection('alice', ['com.google.android.youtube']);
+    const { result } = renderHook(() => useScreenTimeBlocker('alice'));
+    await result.current.activate();
+    expect(nativeShield.setBlockedApps).toHaveBeenCalledWith({ packages: ['com.google.android.youtube'] });
+    expect(nativeShield.activateShield).toHaveBeenCalledWith({ packages: ['com.google.android.youtube'] });
+    expect(nativeShield.setBlockedApps.mock.invocationCallOrder[0]).toBeLessThan(nativeShield.activateShield.mock.invocationCallOrder[0]);
+  });
+
+  it('keeps deactivation on the ScreenTimeShield bridge', async () => {
+    const { result } = renderHook(() => useScreenTimeBlocker('alice'));
+    await result.current.deactivate();
+    expect(nativeShield.deactivateShield).toHaveBeenCalledTimes(1);
+  });
+
+  it('prevents saving or removing apps while the Shield lock is active', () => {
+    saveAndroidAppSelection('alice', ['com.instagram.android']);
+    const onSave = vi.fn();
+    render(<AndroidAppPickerModal userId="alice" onSave={onSave} onCancel={vi.fn()} locked />);
+    const instagram = screen.getByRole('checkbox', { name: 'Instagram' });
+    expect(instagram).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Save Selection' })).toBeDisabled();
+    fireEvent.click(instagram);
+    expect(onSave).not.toHaveBeenCalled();
+    expect(nativeShield.setBlockedApps).not.toHaveBeenCalled();
   });
 
   it('cancel preserves previous selections and resolves selected false', async () => {

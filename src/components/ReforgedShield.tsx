@@ -9,6 +9,7 @@ import { useScreenTimeBlocker, type PermissionState } from '@/hooks/useScreenTim
 import PaywallModal from '@/components/PaywallModal';
 import AccessibilityDisclosureModal from '@/components/AccessibilityDisclosureModal';
 import AndroidAppPickerModal from '@/components/AndroidAppPickerModal';
+import { readAndroidAppState } from '@/lib/androidAppSelection';
 
 
 const stagger = {
@@ -79,16 +80,6 @@ function nextOccurrence(hhmm: string, from = Date.now()) {
 }
 
 
-// Hook points for the future native integration.
-async function activateShield(_cfg: ShieldConfig): Promise<boolean> {
-  // TODO (native): call Capacitor plugin wrapping iOS Screen Time + DNS profile.
-  return true;
-}
-async function deactivateShield(): Promise<boolean> {
-  // TODO (native): tear down DNS profile / Screen Time restrictions.
-  return true;
-}
-
 function readConfig(userId?: string | null): ShieldConfig {
   try {
     return { ...DEFAULT_CONFIG, ...JSON.parse(localStorage.getItem(getShieldConfigStorageKey(userId)) || '{}') };
@@ -154,7 +145,6 @@ const ReforgedShield = () => {
     try {
       // Consent has been explicit: invoke the native ACTION_ACCESSIBILITY_SETTINGS intent.
       await blocker.openAccessibilitySettings();
-      await syncPermissionState();
       const perm = await blocker.checkPermissions();
       setPermError(perm.status === 'authorized' ? null : perm);
     } catch (e: any) {
@@ -164,56 +154,6 @@ const ReforgedShield = () => {
       setBusy(false);
     }
   };
-
-const syncPermissionState = async () => {
-    try {
-      const perm = await blocker.checkPermissions();
-      if (perm.status === 'authorized') {
-        setPermError(null);
-        autoPromptedUsageRef.current = false;
-        return perm;
-      }
-
-      setPermError(perm);
-
-      if (
-        blocker.platform === 'android' &&
-        perm.accessibility &&
-        !perm.usageAccess &&
-        !autoPromptedUsageRef.current
-      ) {
-        autoPromptedUsageRef.current = true;
-        toast.info('Accessibility enabled. Next, enable Usage Access to finish setup.');
-        setTimeout(() => {
-          void Promise.resolve(blocker.openUsageAccessSettings()).catch(() => {
-            toast.error('Could not open Usage Access. Open Settings > Apps > Special app access > Usage data access.');
-          });
-        }, 600);
-      }
-
-      return perm;
-    } catch {
-      return null;
-    }
-  };
-
-const autoPromptedUsageRef = useRef(false);
-
-useEffect(() => {
-    const refreshPermissionsOnReturn = () => {
-      if (document.visibilityState !== 'visible' && document.hasFocus && !document.hasFocus()) {
-        return;
-      }
-      void syncPermissionState();
-    };
-
-    window.addEventListener('focus', refreshPermissionsOnReturn);
-    document.addEventListener('visibilitychange', refreshPermissionsOnReturn);
-    return () => {
-      window.removeEventListener('focus', refreshPermissionsOnReturn);
-      document.removeEventListener('visibilitychange', refreshPermissionsOnReturn);
-    };
-  }, [blocker]);
 
   // tick clock so countdown UI updates smoothly
   useEffect(() => {
@@ -250,9 +190,11 @@ useEffect(() => {
   useEffect(() => {
     if (config.active && config.cooldownUntil && now >= config.cooldownUntil) {
       (async () => {
-        await deactivateShield();
-        update({ active: false, lockUntil: null, cooldownUntil: null });
-        toast('Cooldown complete. Shield deactivated.');
+        const ok = await deactivateShield();
+        if (ok) {
+          update({ active: false, lockUntil: null, cooldownUntil: null });
+          toast('Cooldown complete. Shield deactivated.');
+        }
       })();
     }
   }, [now, config.active, config.cooldownUntil]);
@@ -267,100 +209,83 @@ useEffect(() => {
 
   const isLocked = !!config.lockUntil && now < config.lockUntil;
   const inCooldown = !!config.cooldownUntil && now < config.cooldownUntil;
+  const appSelectionLocked = config.active && config.blockApps;
+  const explainAppSelectionLock = () => toast('Turn off Shield before changing blocked apps.');
 
- const handleMasterToggle = async () => {
-     if (busy) return;
-     if (!config.active) {
-       if (!isPremium) {
-         setPaywallOpen(true);
-         return;
-       }
-       // Premium: request native blocker permissions BEFORE engaging.
-       if (blocker.isNative) {
-         if (blocker.platform === 'android') {
-           setBusy(true);
-           let latestPerm: PermissionState;
-           try {
-             latestPerm = await blocker.checkPermissions();
-           } catch (e: any) {
-             latestPerm = { status: 'denied', error: e?.message || String(e) };
-           }
-           setBusy(false);
+  const activateShield = async (_cfg: ShieldConfig): Promise<boolean> => {
+    try {
+      const packages = blocker.platform === 'android' ? readAndroidAppState(user?.id).packages : undefined;
+      const result = await blocker.activate({ packages });
+      return !blocker.isNative || result.active;
+    } catch {
+      toast.error('Could not activate Shield. Check device permissions and try again.');
+      return false;
+    }
+  };
+  const deactivateShield = async (): Promise<boolean> => {
+    try {
+      const result = await blocker.deactivate();
+      return !blocker.isNative || !result.active;
+    } catch {
+      toast.error('Could not deactivate Shield. Try again.');
+      return false;
+    }
+  };
 
-           const hasAllAndroidPermissions =
-             latestPerm.status === 'authorized' ||
-             latestPerm.status === 'unsupported' ||
-             (Boolean(latestPerm.accessibility) && Boolean(latestPerm.usageAccess));
-
-           if (hasAllAndroidPermissions) {
-             setPermError(null);
-             autoPromptedUsageRef.current = false;
-             setDurationPickerOpen(true);
-             return;
-           }
-
-           setPermError(latestPerm);
-
-           if (
-             latestPerm.accessibility &&
-             !latestPerm.usageAccess &&
-             !autoPromptedUsageRef.current
-           ) {
-             autoPromptedUsageRef.current = true;
-             toast.info('Accessibility enabled. Next, enable Usage Access to finish setup.');
-             setTimeout(() => {
-               void Promise.resolve(blocker.openUsageAccessSettings()).catch(() => {
-                 toast.error('Could not open Usage Access. Open Settings > Apps > Special app access > Usage data access.');
-               });
-             }, 600);
-             return;
-           }
-
-           // Android Accessibility Service requires a Prominent Disclosure first.
-           showDisclosureThen(() => void openAndroidAccessibilitySettings());
-           return;
-         }
-
-         const requestPerms = async () => {
-           setBusy(true);
-           let perm: PermissionState;
-           try {
-             perm = await blocker.requestAuthorization();
-           } catch (e: any) {
-             perm = { status: 'denied', error: e?.message || String(e) };
-           }
-           setBusy(false);
-           if (perm.status !== 'authorized' && perm.status !== 'unsupported') {
-             setPermError(perm);
-             return;
-           }
-           setPermError(null);
-           setDurationPickerOpen(true);
-         };
-         await requestPerms();
-         return;
-       }
-       setDurationPickerOpen(true);
-       return;
-     }
-     // Trying to turn OFF
-     if (inCooldown) {
-       toast.error('Cooldown active. Shield will deactivate when the timer ends.');
-       return;
-     }
-     if (isLocked) {
-       setIronLockOpen(true);
-       return;
-     }
-     // Not locked — straight off
-     setBusy(true);
-     const ok = await deactivateShield();
-     setBusy(false);
-     if (ok) {
-       update({ active: false, lockUntil: null, cooldownUntil: null });
-       toast('Shield deactivated.');
-     }
-   };
+  const handleMasterToggle = async () => {
+    if (busy) return;
+    if (!config.active) {
+      if (!isPremium) {
+        setPaywallOpen(true);
+        return;
+      }
+      // Premium: request native blocker permissions BEFORE engaging.
+      if (blocker.isNative) {
+        const requestPerms = async () => {
+          setBusy(true);
+          let perm: PermissionState;
+          try {
+            perm = await blocker.requestAuthorization();
+          } catch (e: any) {
+            perm = { status: 'denied', error: e?.message || String(e) };
+          }
+          setBusy(false);
+          if (perm.status !== 'authorized' && perm.status !== 'unsupported') {
+            setPermError(perm);
+            return;
+          }
+          setPermError(null);
+          setDurationPickerOpen(true);
+        };
+        // Android Accessibility Service requires a Prominent Disclosure first.
+        if (blocker.platform === 'android') {
+          showDisclosureThen(() => void openAndroidAccessibilitySettings());
+        } else {
+          await requestPerms();
+        }
+        return;
+      }
+      setDurationPickerOpen(true);
+      return;
+    }
+    // Trying to turn OFF
+    if (inCooldown) {
+      toast.error('Cooldown active. Shield will deactivate when the timer ends.');
+      return;
+    }
+    if (isLocked) {
+      setIronLockOpen(true);
+      return;
+    }
+    // Not locked — straight off
+    setBusy(true);
+    const ok = await deactivateShield();
+    setBusy(false);
+    if (ok) {
+      update({ active: false, lockUntil: null, cooldownUntil: null });
+      toast('Shield deactivated.');
+    }
+  };
 
   const confirmActivation = async (hours: number) => {
     setBusy(true);
@@ -381,58 +306,25 @@ useEffect(() => {
   };
 
   // ── App blocking ─────────────────────────────────────────────────────────
-const handleAppBlockToggle = async (v: boolean) => {
+  const handleAppBlockToggle = async (v: boolean) => {
+    if (appSelectionLocked) { explainAppSelectionLock(); return; }
+    if (appBusy) return;
     if (v && blocker.platform === 'android') {
       if (!isPremium) {
         setPaywallOpen(true);
         return;
       }
-      if (appBusy) return;
-
-      setAppBusy(true);
-      let latestPerm: PermissionState;
-      try {
-        latestPerm = await blocker.checkPermissions();
-      } catch (e: any) {
-        latestPerm = { status: 'denied', error: e?.message || String(e) };
-      } finally {
-        setAppBusy(false);
-      }
-
-      const hasAllAndroidPermissions =
-        latestPerm.status === 'authorized' ||
-        latestPerm.status === 'unsupported' ||
-        (Boolean(latestPerm.accessibility) && Boolean(latestPerm.usageAccess));
-
-      if (hasAllAndroidPermissions) {
-        setPermError(null);
-        autoPromptedUsageRef.current = false;
-        await applyAppBlockToggle(v);
+      // Always check live permissions, including after returning from Settings.
+      const perm = await blocker.checkPermissions();
+      if (perm.status !== 'authorized') {
+        setPermError(perm);
+        showDisclosureThen(() => void openAndroidAccessibilitySettings());
         return;
       }
-
-      setPermError(latestPerm);
-
-      if (
-        latestPerm.accessibility &&
-        !latestPerm.usageAccess &&
-        !autoPromptedUsageRef.current
-      ) {
-        autoPromptedUsageRef.current = true;
-        toast.info('Accessibility enabled. Next, enable Usage Access to finish setup.');
-        setTimeout(() => {
-          void Promise.resolve(blocker.openUsageAccessSettings()).catch(() => {
-            toast.error('Could not open Usage Access. Open Settings > Apps > Special app access > Usage data access.');
-          });
-        }, 600);
-        return;
-      }
-
- showDisclosureThen(() => void openAndroidAccessibilitySettings());
-       return;
-     }
-     await applyAppBlockToggle(v);
-   };
+      setPermError(null);
+    }
+    await applyAppBlockToggle(v);
+  };
 
   const applyAppBlockToggle = async (v: boolean) => {
     if (appBusy) return;
@@ -469,12 +361,15 @@ const handleAppBlockToggle = async (v: boolean) => {
         update({ blockApps: true });
         toast.success(blocker.platform === 'android' ? 'App blocking preference saved.' : 'Distracting apps blocked.');
       }
+    } catch {
+      toast.error('Could not update app blocking. Try again.');
     } finally {
       setAppBusy(false);
     }
   };
 
   const editAppSelection = async () => {
+    if (appSelectionLocked) { explainAppSelectionLock(); return; }
     if (appBusy) return;
     if (!isPremium) {
       setPaywallOpen(true);
@@ -493,6 +388,8 @@ const handleAppBlockToggle = async (v: boolean) => {
         await blocker.activateAppShield(user?.id);
       }
       toast.success('Selection updated.');
+    } catch {
+      toast.error('Could not update blocked apps. Try again.');
     } finally {
       setAppBusy(false);
     }
@@ -523,6 +420,8 @@ const handleAppBlockToggle = async (v: boolean) => {
       })();
     }
   }, [now, config.scheduleEnabled, config.scheduleStart, config.blockWebsites, config.blockApps]);
+
+
   return (
     <motion.div
       className="min-h-screen bg-background px-5 pt-12 pb-44"
@@ -688,20 +587,16 @@ const handleAppBlockToggle = async (v: boolean) => {
                       Accessibility {permError.accessibility ? '✓' : ''}
                     </button>
                     <button
-                                          onClick={() => {
-                                            void Promise.resolve(blocker.openUsageAccessSettings()).catch(() => {
-                                              toast.error('Could not open Usage Access. Go to Settings > Apps > Special app access > Usage data access.');
-                                            });
-                                          }}
-                                          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs border transition-colors ${
-                                            permError.usageAccess
-                                              ? 'border-border bg-secondary text-muted-foreground'
-                                              : 'border-destructive/50 bg-destructive/15 text-destructive'
-                                          }`}
-                                        >
-                                          <SettingsIcon size={12} />
-                                          Usage Access {permError.usageAccess ? '✓' : ''}
-                                        </button>
+                      onClick={() => blocker.openUsageAccessSettings()}
+                      className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs border transition-colors ${
+                        permError.usageAccess
+                          ? 'border-border bg-secondary text-muted-foreground'
+                          : 'border-destructive/50 bg-destructive/15 text-destructive'
+                      }`}
+                    >
+                      <SettingsIcon size={12} />
+                      Usage Access {permError.usageAccess ? '✓' : ''}
+                    </button>
                   </div>
                 )}
                 <div className="mt-3 flex flex-wrap items-center gap-3">
@@ -763,15 +658,17 @@ const handleAppBlockToggle = async (v: boolean) => {
           <SubToggle
             icon={<LayoutGrid size={18} />}
             label="Block Distracting Apps"
-            desc="Shields the apps you select"
+            desc={appSelectionLocked ? 'Turn off Shield to change blocked apps' : 'Shields the apps you select'}
             enabled={config.blockApps}
             onToggle={handleAppBlockToggle}
-            disabled={appBusy}
+            disabled={appBusy || appSelectionLocked}
+            onDisabledClick={appSelectionLocked ? explainAppSelectionLock : undefined}
             trailing={
               config.blockApps ? (
                 <button
                   onClick={editAppSelection}
-                  className="text-[10px] tracking-widest uppercase text-primary shrink-0"
+                  disabled={appBusy || appSelectionLocked}
+                  className="text-[10px] tracking-widest uppercase text-primary shrink-0 disabled:opacity-50"
                 >
                   Edit Selection
                 </button>
@@ -893,6 +790,7 @@ const handleAppBlockToggle = async (v: boolean) => {
           userId={blocker.androidAppPicker.userId}
           onSave={packages => blocker.finishAndroidAppPicker(packages)}
           onCancel={() => blocker.finishAndroidAppPicker()}
+          locked={appSelectionLocked}
         />
       )}
 
@@ -1038,11 +936,17 @@ interface SubToggleProps {
   enabled: boolean;
   onToggle: (v: boolean) => void;
   disabled?: boolean;
+  onDisabledClick?: () => void;
   trailing?: React.ReactNode;
 }
 
-const SubToggle = ({ icon, label, desc, enabled, onToggle, disabled, trailing }: SubToggleProps) => (
+const SubToggle = ({ icon, label, desc, enabled, onToggle, disabled, onDisabledClick, trailing }: SubToggleProps) => (
   <div
+    onClickCapture={disabled && onDisabledClick ? (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      onDisabledClick();
+    } : undefined}
     className={`flex items-center gap-3 bg-secondary rounded-xl px-4 py-3 transition-opacity ${
       disabled ? 'opacity-50' : ''
     }`}
@@ -1063,6 +967,7 @@ const SubToggle = ({ icon, label, desc, enabled, onToggle, disabled, trailing }:
         enabled ? 'bg-primary' : 'bg-background border border-border'
       }`}
       aria-pressed={enabled}
+      aria-label={label}
     >
       <motion.span
         layout

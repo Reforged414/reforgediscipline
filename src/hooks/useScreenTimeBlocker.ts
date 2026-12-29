@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Capacitor, registerPlugin } from '@capacitor/core';
+import { normalizeAndroidPermissions } from '@/lib/androidPermissions';
 import { androidSelectionCounts, readAndroidAppState, saveAndroidAppSelection, setAndroidAppBlocking } from '@/lib/androidAppSelection';
 
 /**
@@ -99,7 +100,7 @@ async function requestAuthorizationImpl(): Promise<PermissionState> {
     }
     if (androidShield) {
       const res = await androidShield.requestAuthorization();
-      return { ...res, raw: res };
+      return { ...normalizeAndroidPermissions(res), raw: res };
     }
     return { status: 'unsupported' };
   } catch (e: any) {
@@ -108,23 +109,31 @@ async function requestAuthorizationImpl(): Promise<PermissionState> {
 }
 
 async function checkPermissionsImpl(): Promise<PermissionState> {
-  try {
-    if (iosWebBlocker) {
+  if (androidShield) {
+    // Only the native call is guarded; its result is { accessibility, usageAccess }.
+    let res: Partial<PermissionState>;
+    try {
+      res = await androidShield.checkPermissions();
+    } catch (err: any) {
+      console.error('checkPermissions error:', err?.message || String(err), err);
+      return { status: 'denied', error: err?.message || String(err), raw: err };
+    }
+    return { ...normalizeAndroidPermissions(res), raw: res };
+  }
+  if (iosWebBlocker) {
+    try {
       const res = await iosWebBlocker.checkAuthorization();
       return {
         status: normalizeStatus(res?.status),
         familyControls: !!res?.familyControls,
         raw: res,
       };
+    } catch (err: any) {
+      console.error('checkPermissions error:', err?.message || String(err), err);
+      return { status: 'denied', error: err?.message || String(err), raw: err };
     }
-    if (androidShield) {
-      const res = await androidShield.checkPermissions();
-      return { ...res, raw: res };
-    }
-    return { status: 'unsupported' };
-  } catch (e: any) {
-    return { status: 'denied', error: e?.message || String(e), raw: e };
   }
+  return { status: 'unsupported' };
 }
 
 async function activateImpl(options: ActivateShieldOptions = {}) {

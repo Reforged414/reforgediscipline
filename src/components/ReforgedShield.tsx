@@ -4,6 +4,7 @@ import { SHIELD_CONFIG_EVENT, getShieldConfigStorageKey } from '@/lib/shieldSugg
 import { motion, AnimatePresence } from 'framer-motion';
 import { Shield, ShieldCheck, Globe, Search, Lock, Sparkles, AlertTriangle, X, Settings as SettingsIcon, LayoutGrid, EyeOff, Clock } from 'lucide-react';
 import { toast } from 'sonner';
+import { normalizeAndroidPermissions } from '@/lib/androidPermissions';
 import { usePremium } from '@/hooks/usePremium';
 import { useAuth } from '@/contexts/AuthContext';
 import { useScreenTimeBlocker, type PermissionState } from '@/hooks/useScreenTimeBlocker';
@@ -156,12 +157,15 @@ const ReforgedShield = () => {
 
   /** `surface` shows the prompt for a missing permission; background checks only refresh one already shown (or a revoked permission while Shield is on). */
   const refreshAndroidPermissions = useCallback(async (surface: boolean): Promise<PermissionState> => {
-    let perm: PermissionState;
+    let raw: PermissionState;
     try {
-      perm = await blocker.checkPermissions();
-    } catch (e: any) {
-      perm = { status: 'denied', error: e?.message || String(e) };
+      raw = await blocker.checkPermissions();
+    } catch (err: any) {
+      console.error('checkPermissions error:', err?.message || String(err), err);
+      raw = { status: 'denied', error: err?.message || String(err) };
     }
+    // Native Android returns { accessibility, usageAccess }; the booleans alone decide.
+    const perm = normalizeAndroidPermissions(raw);
     if (androidPermsMissing(perm)) {
       setAndroidPermsGranted(false);
       setPermError((prev) => (surface || prev || shieldActiveRef.current ? perm : prev));
@@ -218,6 +222,7 @@ const ReforgedShield = () => {
       return false;
     }
     if (perm.status !== 'authorized') {
+      console.error('checkPermissions error:', perm.error || 'unexpected result', JSON.stringify(perm.raw ?? perm));
       toast.error('Could not check Android permissions. Try again.');
       return false;
     }

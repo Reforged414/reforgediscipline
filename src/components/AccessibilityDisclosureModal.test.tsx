@@ -42,6 +42,21 @@ describe('Accessibility disclosure consent', () => {
     expect(JSON.parse(localStorage.getItem(getShieldConfigStorageKey('consent-test-user'))!).blockApps).toBe(true);
   });
 
+  it('accepts the native { accessibility, usageAccess } result with no status field and activates cleanly', async () => {
+    blocker.checkPermissions.mockResolvedValue({ accessibility: true, usageAccess: true } as any);
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    render(<ReforgedShield />);
+    fireEvent.click(screen.getByRole('button', { name: 'Activate Shield' }));
+    await screen.findByText('Choose your lock duration.');
+    expect(screen.queryByText('System permissions required')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Agree & Continue' })).toBeNull();
+    expect(blocker.openAccessibilitySettings).not.toHaveBeenCalled();
+    expect(blocker.openUsageAccessSettings).not.toHaveBeenCalled();
+    expect(errors.mock.calls.filter((c) => c[0] === 'checkPermissions error:')).toHaveLength(0);
+    errors.mockRestore();
+    blocker.checkPermissions.mockImplementation(async () => ({ status: 'denied', accessibility: false }));
+  });
+
   it('checks permissions on mount and on resume, and stops prompting once both are granted', async () => {
     render(<ReforgedShield />);
     await waitFor(() => expect(blocker.checkPermissions).toHaveBeenCalledTimes(1));

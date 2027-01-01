@@ -305,7 +305,11 @@
 				CODE_SIGN_STYLE = Manual;
 						DEVELOPMENT_TEAM = 3N2S3HGDZ8;
 						PROVISIONING_PROFILE_SPECIFIER = "Reforged Discipline Distribution 6";
+<<<<<<< HEAD
 				CURRENT_PROJECT_VERSION = 57;
+=======
+				CURRENT_PROJECT_VERSION = 58;
+>>>>>>> aecceb6 (Add iOS lock confirmation sheet and bump build to 58)
 				INFOPLIST_FILE = App/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -329,7 +333,11 @@
 				CODE_SIGN_STYLE = Manual;
 						DEVELOPMENT_TEAM = 3N2S3HGDZ8;
 						PROVISIONING_PROFILE_SPECIFIER = "Reforged Discipline Distribution 6";
+<<<<<<< HEAD
 				CURRENT_PROJECT_VERSION = 57;
+=======
+				CURRENT_PROJECT_VERSION = 58;
+>>>>>>> aecceb6 (Add iOS lock confirmation sheet and bump build to 58)
 				INFOPLIST_FILE = App/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				LD_RUNPATH_SEARCH_PATHS = (

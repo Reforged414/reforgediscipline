@@ -13,14 +13,111 @@ struct AppActivityPickerView: View {
     @ObservedObject var model: AppSelectionModel
     var onDone: (FamilyActivitySelection) -> Void
 
+    @State private var showConfirmation = false
+
+    private var totalSelected: Int {
+        model.selection.applicationTokens.count +
+        model.selection.categoryTokens.count +
+        model.selection.webDomainTokens.count
+    }
+
     var body: some View {
         NavigationView {
             FamilyActivityPicker(selection: $model.selection)
                 .navigationTitle("Select Apps to Block")
-                .navigationBarItems(trailing: Button("Done") {
-                    onDone(model.selection)
+                .navigationBarItems(trailing: Button("Next") {
+                    if totalSelected > 0 {
+                        showConfirmation = true
+                    } else {
+                        onDone(model.selection)
+                    }
                 })
         }
+        .sheet(isPresented: $showConfirmation) {
+            LockConfirmationSheet(
+                appCount: model.selection.applicationTokens.count,
+                categoryCount: model.selection.categoryTokens.count,
+                domainCount: model.selection.webDomainTokens.count,
+                onConfirm: {
+                    showConfirmation = false
+                    onDone(model.selection)
+                },
+                onCancel: {
+                    showConfirmation = false
+                }
+            )
+            .preferredColorScheme(.dark)
+        }
+    }
+}
+
+struct LockConfirmationSheet: View {
+    let appCount: Int
+    let categoryCount: Int
+    let domainCount: Int
+    var onConfirm: () -> Void
+    var onCancel: () -> Void
+
+    var body: some View {
+        ZStack {
+            Color(red: 7/255, green: 7/255, blue: 8/255) // #070708
+                .ignoresSafeArea()
+
+            VStack(spacing: 24) {
+                Spacer()
+
+                Text("LOCK SELECTION?")
+                    .font(.system(size: 28, weight: .bold))
+                    .foregroundColor(.white)
+
+                VStack(spacing: 8) {
+                    Text("You are about to add:")
+                        .font(.subheadline)
+                        .foregroundColor(.gray)
+
+                    Text(selectionSummary)
+                        .font(.headline)
+                        .foregroundColor(Color(red: 249/255, green: 115/255, blue: 22/255)) // #F97316
+                }
+
+                Text("This is an add-only commitment. Once locked, these apps cannot be removed or unblocked without going through your full unlock friction.")
+                    .font(.callout)
+                    .foregroundColor(.white.opacity(0.8))
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 28)
+
+                Spacer()
+
+                VStack(spacing: 12) {
+                    Button(action: onConfirm) {
+                        Text("Confirm & Lock")
+                            .font(.headline)
+                            .foregroundColor(.black)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 16)
+                            .background(Color(red: 249/255, green: 115/255, blue: 22/255))
+                            .cornerRadius(12)
+                    }
+
+                    Button(action: onCancel) {
+                        Text("Go Back & Edit")
+                            .font(.subheadline)
+                            .foregroundColor(.gray)
+                            .padding(.vertical, 8)
+                    }
+                }
+                .padding(.horizontal, 24)
+                .padding(.bottom, 32)
+            }
+        }
+    }
+
+    private var selectionSummary: String {
+        var parts: [String] = []
+        if appCount > 0 { parts.append("\(appCount) app\(appCount == 1 ? "" : "s")") }
+        if categoryCount > 0 { parts.append("\(categoryCount) categor\(categoryCount == 1 ? "y" : "ies")") }
+        if domainCount > 0 { parts.append("\(domainCount) website\(domainCount == 1 ? "" : "s")") }
+        return parts.joined(separator: " • ")
     }
 }
 

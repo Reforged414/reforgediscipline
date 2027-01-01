@@ -39,8 +39,6 @@ export async function initRevenueCat() {
 }
 
 export async function checkPremiumStatus(): Promise<boolean> {
-    return true;
-
   if (Capacitor.isNativePlatform()) {
     try {
       await initRevenueCat();

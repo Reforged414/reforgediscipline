@@ -45,6 +45,7 @@ const PaywallModal = ({ open, onClose, reason, extraFeatures = [] }: PaywallModa
   const [plan, setPlan] = useState<Plan>('annual');
   const [packages, setPackages] = useState<PurchasesPackage[]>([]);
   const [busy, setBusy] = useState(false);
+  const [restoring, setRestoring] = useState(false);
   const isNative = Capacitor.isNativePlatform();
 
   const FEATURES = [
@@ -127,25 +128,22 @@ const PaywallModal = ({ open, onClose, reason, extraFeatures = [] }: PaywallModa
 
   const handleRestore = async () => {
     if (busy) return;
-    if (!isNative) {
-      setMockPremium(true);
-      onClose();
-      return;
-    }
     setBusy(true);
+    setRestoring(true);
     try {
       const active = await restorePurchases();
       if (active) {
-        toast.success('Purchases restored.');
+        toast.success('Purchases restored. Premium is active.');
         onClose();
       } else {
-        toast('No active subscription found.');
+        toast('No active subscriptions found.');
       }
     } catch (err: any) {
       console.error('[Paywall] restore failed', err);
-      toast.error(err?.message || 'Could not restore purchases.');
+      toast.error(err?.message || 'Could not restore purchases. Please try again.');
     } finally {
       setBusy(false);
+      setRestoring(false);
     }
   };
 
@@ -279,8 +277,8 @@ const PaywallModal = ({ open, onClose, reason, extraFeatures = [] }: PaywallModa
                   boxShadow: '0 10px 30px -10px hsl(25 95% 53% / 0.6)',
                 }}
               >
-                {busy && <Loader2 size={18} className="animate-spin" />}
-                {busy
+                {busy && !restoring && <Loader2 size={18} className="animate-spin" />}
+                {busy && !restoring
                   ? 'PROCESSING…'
                   : plan === 'annual'
                   ? `START — ${pricing.annualPrice}`
@@ -297,9 +295,10 @@ const PaywallModal = ({ open, onClose, reason, extraFeatures = [] }: PaywallModa
               <button
                 onClick={handleRestore}
                 disabled={busy}
-                className="w-full mt-4 text-xs text-muted-foreground underline-offset-4 hover:underline hover:text-foreground disabled:opacity-50"
+                className="w-full mt-4 py-3 rounded-2xl border border-border bg-secondary text-sm font-medium text-foreground flex items-center justify-center gap-2 disabled:opacity-60"
               >
-                Already subscribed? Restore Purchases
+                {restoring && <Loader2 size={16} className="animate-spin" />}
+                {restoring ? 'Restoring…' : 'Restore Purchases'}
               </button>
 
               <div className="flex items-center justify-center gap-3 mt-4">

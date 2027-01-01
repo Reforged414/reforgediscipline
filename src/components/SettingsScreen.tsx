@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, ChevronRight, ExternalLink, Mail, Shield, FileText, Bell, Pencil, LogOut, Trash2, User } from 'lucide-react';
+import { ArrowLeft, ChevronRight, ExternalLink, Mail, Shield, FileText, Bell, Pencil, LogOut, Trash2, User, RotateCcw, Loader2 } from 'lucide-react';
 import { Capacitor } from '@capacitor/core';
 import { App } from '@capacitor/app';
 import pkg from '../../package.json';
@@ -7,6 +7,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useAppStore } from '@/store/useAppStore';
 import { supabase } from '@/integrations/supabase/client';
 import { toast } from '@/hooks/use-toast';
+import { restorePurchases, usePremium } from '@/hooks/usePremium';
 import OrangeToggle from '@/components/ui/OrangeToggle';
 import {
   Dialog,
@@ -103,6 +104,10 @@ const SettingsScreen = ({ onBack }: Props) => {
   const [deleteConfirm, setDeleteConfirm] = useState('');
   const [deleting, setDeleting] = useState(false);
 
+  // Restore purchases
+  const { isPremium, refresh: refreshPremium } = usePremium();
+  const [restoring, setRestoring] = useState(false);
+
   const username =
     (user?.user_metadata as any)?.username ||
     (user?.user_metadata as any)?.full_name ||
@@ -156,6 +161,29 @@ const SettingsScreen = ({ onBack }: Props) => {
     } finally {
       setDeleting(false);
       setDeleteOpen(false);
+    }
+  };
+
+  const handleRestore = async () => {
+    if (restoring) return;
+    setRestoring(true);
+    try {
+      const active = await restorePurchases();
+      await refreshPremium();
+      if (active) {
+        toast({ title: 'Purchases restored', description: 'Premium is active on this account.' });
+      } else {
+        toast({ title: 'No active subscriptions found' });
+      }
+    } catch (err: any) {
+      console.error('[Settings] restore failed', err);
+      toast({
+        title: 'Could not restore purchases',
+        description: err?.message ?? 'Please try again.',
+        variant: 'destructive',
+      });
+    } finally {
+      setRestoring(false);
     }
   };
 
@@ -271,6 +299,22 @@ const SettingsScreen = ({ onBack }: Props) => {
             onClick={() => {
               window.location.href = `mailto:${SUPPORT_EMAIL}?subject=Reforged%20Feedback`;
             }}
+          />
+        </div>
+      </div>
+
+      <div className="h-px bg-border mx-5 my-6" />
+
+      {/* SUBSCRIPTION */}
+      <div className="px-5">
+        <SectionLabel>Subscription</SectionLabel>
+        <div className="space-y-2">
+          <Row
+            icon={RotateCcw}
+            label={restoring ? 'Restoring…' : 'Restore Purchases'}
+            value={isPremium ? 'Premium is active' : 'Recover a subscription you already bought'}
+            onClick={restoring ? undefined : handleRestore}
+            trailing={restoring ? <Loader2 size={18} className="animate-spin text-muted-foreground" /> : undefined}
           />
         </div>
       </div>

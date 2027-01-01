@@ -25,6 +25,13 @@ const CHANGE_EVENT = 'reforged-premium-changed';
 
 let rcConfigured = false;
 
+/**
+ * Resolves once the latest RevenueCat logIn/logOut has finished. Every read of
+ * customerInfo waits on it, so entitlements are never read for the wrong
+ * (anonymous or previous) app user right after sign-in.
+ */
+let identityReady: Promise<void> = Promise.resolve();
+
 export async function initRevenueCat() {
   if (!Capacitor.isNativePlatform() || rcConfigured) return;
   try {
@@ -41,6 +48,7 @@ export async function initRevenueCat() {
 export async function checkPremiumStatus(): Promise<boolean> {
   if (Capacitor.isNativePlatform()) {
     try {
+      await identityReady;
       await initRevenueCat();
       const { customerInfo } = await Purchases.getCustomerInfo();
       const entitlements = customerInfo?.entitlements?.active ?? {};
@@ -87,6 +95,7 @@ export async function fetchOfferingPackages(): Promise<PurchasesPackage[]> {
  * Purchase a package and return whether the premium entitlement is now active.
  */
 export async function purchasePackage(pkg: PurchasesPackage): Promise<boolean> {
+  await identityReady;
   await initRevenueCat();
   const { customerInfo } = await Purchases.purchasePackage({ aPackage: pkg });
   const active = !!customerInfo?.entitlements?.active?.[PREMIUM_ENTITLEMENT_ID];
@@ -98,6 +107,7 @@ export async function restorePurchases(): Promise<boolean> {
   if (!Capacitor.isNativePlatform()) {
     return checkPremiumStatus();
   }
+  await identityReady;
   await initRevenueCat();
   const { customerInfo } = await Purchases.restorePurchases();
   const active = !!customerInfo?.entitlements?.active?.[PREMIUM_ENTITLEMENT_ID];
@@ -105,24 +115,35 @@ export async function restorePurchases(): Promise<boolean> {
   return active;
 }
 
-export async function loginRevenueCat(userId: string) {
-  await initRevenueCat();
-  try {
-    await Purchases.logIn({ appUserID: userId });
-    notifyPremiumChanged();
-  } catch (err) {
-    console.error('[RevenueCat] logIn failed', err);
-  }
+/**
+ * Identify the signed-in account to RevenueCat. Only logIn runs here — purchases
+ * are never restored automatically; that happens only from "Restore Purchases".
+ */
+export function loginRevenueCat(userId: string): Promise<void> {
+  if (!Capacitor.isNativePlatform()) return Promise.resolve();
+  const run = identityReady.then(async () => {
+    await initRevenueCat();
+    try {
+      await Purchases.logIn({ appUserID: userId });
+    } catch (err) {
+      console.error('[RevenueCat] logIn failed', err);
+    }
+  });
+  identityReady = run;
+  return run.then(notifyPremiumChanged);
 }
 
-export async function logoutRevenueCat() {
-  if (!Capacitor.isNativePlatform()) return;
-  try {
-    await Purchases.logOut();
-    notifyPremiumChanged();
-  } catch (err) {
-    console.error('[RevenueCat] logOut failed', err);
-  }
+export function logoutRevenueCat(): Promise<void> {
+  if (!Capacitor.isNativePlatform()) return Promise.resolve();
+  const run = identityReady.then(async () => {
+    try {
+      await Purchases.logOut();
+    } catch (err) {
+      console.error('[RevenueCat] logOut failed', err);
+    }
+  });
+  identityReady = run;
+  return run.then(notifyPremiumChanged);
 }
 
 export function usePremium() {

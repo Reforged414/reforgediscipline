@@ -18,6 +18,7 @@ export type Database = {
         Row: {
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           user_id: string
         }
@@ -36,6 +37,7 @@ export type Database = {
           status: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           body: string
           created_at?: string
@@ -74,6 +76,7 @@ export type Database = {
           leaderboard_opt_in: boolean
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           handle: string
@@ -103,6 +106,7 @@ export type Database = {
           is_completed: boolean
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           goal_name: string
@@ -130,6 +134,7 @@ export type Database = {
           slug: string
           sort_order: number
         }
+        ComputedFields: never
         Insert: {
           description: string
           icon: string
@@ -157,6 +162,7 @@ export type Database = {
           target_id: string
           target_type: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           flag_reason: string
@@ -186,6 +192,7 @@ export type Database = {
           status: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           body: string
           created_at?: string
@@ -226,6 +233,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           avatar_url?: string | null
           bio?: string | null
@@ -254,6 +262,7 @@ export type Database = {
           reaction_type: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           id?: string
@@ -288,6 +297,7 @@ export type Database = {
           target_id: string
           target_type: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           id?: string
@@ -314,6 +324,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           is_premium?: boolean
           updated_at?: string
@@ -351,6 +362,7 @@ export type Database = {
           xp: number
           xp_for_next_level: number
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           daily_discipline?: Json | null
@@ -410,7 +422,10 @@ export type Database = {
         Args: { _id: string; _type: string }
         Returns: string
       }
-      community_am_i_admin: { Args: never; Returns: boolean }
+      community_am_i_admin: {
+        Args: Record<PropertyKey, never>
+        Returns: boolean
+      }
       community_can_read_image: { Args: { _path: string }; Returns: boolean }
       community_get_comments: {
         Args: { _post_id: string }
@@ -423,7 +438,7 @@ export type Database = {
         }[]
       }
       community_get_forums: {
-        Args: never
+        Args: Record<PropertyKey, never>
         Returns: {
           description: string
           icon: string
